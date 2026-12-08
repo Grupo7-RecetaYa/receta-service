@@ -64,3 +64,29 @@ jobs:
           tags: |
             ghcr.io/grupo7-recetaya/receta-service:latest
             ghcr.io/grupo7-recetaya/receta-service:${{ github.sha }}
+  deploy:
+    needs: docker
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      SWARM_HOST: ${{ secrets.SWARM_HOST }}
+      SWARM_SSH_KEY: ${{ secrets.SWARM_SSH_KEY }}
+    steps:
+      - name: Preparar acceso SSH al manager
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SWARM_SSH_KEY" > ~/.ssh/swarm_key
+          chmod 600 ~/.ssh/swarm_key
+      - name: Provisionar servicios cloud y desplegar la imagen nueva
+        run: |
+          ssh -i ~/.ssh/swarm_key -o StrictHostKeyChecking=no -o ConnectTimeout=20 ubuntu@"$SWARM_HOST" \
+            "cd ~/RecetasYa && git pull -q && sudo bash scripts/provision-aws.sh && sudo docker service update --quiet --update-order start-first --image ghcr.io/grupo7-recetaya/receta-service:${{ github.sha }} recetaya_receta-service"
+      - name: Verificar que el sistema responde
+        run: |
+          for i in $(seq 1 20); do
+            if curl -sf "http://$SWARM_HOST:8080/actuator/health" | grep -q UP; then
+              echo "Sistema UP"; exit 0
+            fi
+            sleep 10
+          done
+          echo "El sistema no respondio a tiempo"; exit 1
